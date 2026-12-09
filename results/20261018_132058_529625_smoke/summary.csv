@@ -1,0 +1,2 @@
+model,ratio,accuracy_mean,accuracy_std,macro_f1_mean,macro_f1_std,training_seconds_mean,training_seconds_std,total_compute_seconds_mean,total_compute_seconds_std,feature_extraction_seconds_mean,feature_extraction_seconds_std,linear_training_seconds_mean,linear_training_seconds_std,finetuning_seconds_mean,finetuning_seconds_std,trainable_parameters_mean,trainable_parameters_std,seed_count
+dinov3_frozen,0.1,0.15,,0.0863636363636363,,0.0023162999998476,,7.255202799999779,,7.252886499999931,,0.0023162999998476,,0.0,,3850.0,,1

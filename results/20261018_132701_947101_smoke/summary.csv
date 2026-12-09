@@ -1,0 +1,4 @@
+model,ratio,accuracy_mean,accuracy_std,macro_f1_mean,macro_f1_std,training_seconds_mean,training_seconds_std,total_compute_seconds_mean,total_compute_seconds_std,feature_extraction_seconds_mean,feature_extraction_seconds_std,linear_training_seconds_mean,linear_training_seconds_std,finetuning_seconds_mean,finetuning_seconds_std,trainable_parameters_mean,trainable_parameters_std,seed_count
+dinov3_frozen,0.1,0.15,,0.0863636363636363,,0.0024152999999387,,0.3173323999999411,,0.3149171000000024,,0.0024152999999387,,0.0,,3850.0,,1
+resnet18_finetune,0.1,0.05,,0.0153846153846153,,0.1349519000000327,,0.1349519000000327,,0.0,,0.0,,0.1349519000000327,,8398858.0,,1
+resnet18_frozen,0.1,0.2,,0.080672268907563,,0.1063549000000421,,0.4820633000001635,,0.3757084000001214,,0.1063549000000421,,0.0,,5130.0,,1

@@ -1,0 +1,2 @@
+model,seed,ratio,smoke,train_samples,validation_samples,test_samples,split_id,trainable_parameters,epochs,feature_extraction_seconds,train_feature_seconds,linear_training_seconds,finetuning_seconds,training_seconds,total_compute_seconds,cache_hit,accuracy,macro_f1
+dinov3_frozen,42,0.1,True,10,20,20,3f6c047ccf4dddd6525574f9da911a0bebd38d6732bb3db75bdcc5a8ac4fd96c,3850,1,7.252886499999931,5.158393299999943,0.0023162999998476153,0.0,0.0023162999998476153,7.255202799999779,False,0.15,0.08636363636363636

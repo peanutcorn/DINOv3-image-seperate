@@ -1,0 +1,21 @@
+{
+  "model": "resnet18_frozen",
+  "seed": 42,
+  "ratio": 0.1,
+  "smoke": true,
+  "train_samples": 10,
+  "validation_samples": 20,
+  "test_samples": 20,
+  "split_id": "3f6c047ccf4dddd6525574f9da911a0bebd38d6732bb3db75bdcc5a8ac4fd96c",
+  "trainable_parameters": 5130,
+  "epochs": 1,
+  "feature_extraction_seconds": 2.232693500000096,
+  "train_feature_seconds": 1.5888201000000208,
+  "linear_training_seconds": 0.021097399999916888,
+  "finetuning_seconds": 0.0,
+  "training_seconds": 0.021097399999916888,
+  "total_compute_seconds": 2.2537909000000127,
+  "cache_hit": false,
+  "accuracy": 0.2,
+  "macro_f1": 0.08067226890756303
+}

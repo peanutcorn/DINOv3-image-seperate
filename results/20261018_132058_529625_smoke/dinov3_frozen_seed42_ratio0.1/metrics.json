@@ -1,0 +1,21 @@
+{
+  "model": "dinov3_frozen",
+  "seed": 42,
+  "ratio": 0.1,
+  "smoke": true,
+  "train_samples": 10,
+  "validation_samples": 20,
+  "test_samples": 20,
+  "split_id": "3f6c047ccf4dddd6525574f9da911a0bebd38d6732bb3db75bdcc5a8ac4fd96c",
+  "trainable_parameters": 3850,
+  "epochs": 1,
+  "feature_extraction_seconds": 7.252886499999931,
+  "train_feature_seconds": 5.158393299999943,
+  "linear_training_seconds": 0.0023162999998476153,
+  "finetuning_seconds": 0.0,
+  "training_seconds": 0.0023162999998476153,
+  "total_compute_seconds": 7.255202799999779,
+  "cache_hit": false,
+  "accuracy": 0.15,
+  "macro_f1": 0.08636363636363636
+}

@@ -1,5 +1,18 @@
 # 실제 검증 기록
 
+## 2026-12-09 리팩토링 검증
+
+- `scripts/run_experiment.py`의 단일 `run()` 함수를 설정 검증, 분할, 특징 추출,
+  분류기 생성, 체크포인트 저장 함수로 분리했습니다. 주석과 docstring을 한글로
+  정리했습니다. 실행 메시지와 결과 파일 형식은 바꾸지 않았습니다.
+- 단위 테스트 **14 passed**, Ruff check/format 통과.
+- 리팩토링 후 GPU Smoke(세 모델)와 CPU Smoke(ResNet18 두 모델)를 다시 실행해
+  각각 `results/20261018_132701_947101_smoke/`, `results/20261018_132715_155329_smoke/`와
+  비교했습니다. `best_model.pt` 가중치, `history.json`, Accuracy/Macro F1,
+  split ID가 **모두 동일**했습니다. 기존 특징 캐시도 그대로 재사용됐습니다
+  (`cache_hit=True`).
+- `results/`를 Git에 포함하도록 변경했습니다. smoke 체크포인트만 제외합니다.
+
 ## 2026-10-18 추가 검증: CPU / NVIDIA GPU 선택
 
 - 하드웨어: **NVIDIA GeForce RTX 4080 SUPER**, VRAM 16GB, NVIDIA 드라이버 610.88.
@@ -57,6 +70,7 @@
 - `README.md`, `VALIDATION.md`
 
 `data/`, `cache/`, `results/`, `.venv/`는 실행 생성물이며 Git에서 제외합니다.
+(2026-12-09부터 `results/`는 커밋합니다. 위 리팩토링 검증 항목 참고.)
 `cache/download_cifar_verified.py`는 이번 다운로드 검증용 임시 도구이며 프로젝트
 실행에 필요하지 않습니다. 공식 서버의 byte range로 받은 파일을 torchvision의
 공식 CIFAR-10 MD5 `c58f30108f718f92721af3b95e74349a`와 대조했습니다.

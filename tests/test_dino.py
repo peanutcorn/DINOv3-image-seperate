@@ -1,4 +1,7 @@
-"""Offline API wiring test; random tiny model is never used for experiments."""
+"""DINOv3 API 연결을 오프라인으로 확인한다.
+
+작은 임의 초기화 모델은 이 테스트에서만 쓰며, 실험에는 절대 사용하지 않는다.
+"""
 
 import pytest
 import torch

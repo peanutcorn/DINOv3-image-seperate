@@ -1,3 +1,5 @@
+"""결과 집계기: 단일 seed SD 처리와 중복 행 거부."""
+
 import pandas as pd
 import pytest
 from scripts.compare_results import compare

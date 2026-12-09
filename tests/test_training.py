@@ -1,3 +1,5 @@
+"""학습 루프의 최적 가중치 복원·재현성, 특징 캐시 재사용·무효화."""
+
 import torch
 from torch.utils.data import TensorDataset, DataLoader
 from src.train import fit

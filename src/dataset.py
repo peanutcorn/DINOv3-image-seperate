@@ -1,4 +1,4 @@
-"""Balanced, disjoint CIFAR-10 splits and nested labeled subsets."""
+"""CIFAR-10 로딩과 클래스 균형을 맞춘 분할·중첩(nested) 부분집합 생성."""
 
 import numpy as np
 from torch.utils.data import Dataset
@@ -16,10 +16,11 @@ CLASSES = [
     "ship",
     "truck",
 ]
+NUM_CLASSES = len(CLASSES)
 
 
 def split_indices(labels, validation_fraction, seed):
-    """Return stratified train/validation indices from training labels only."""
+    """공식 training 데이터만으로 클래스별 층화 train / validation 인덱스를 만든다."""
     if not 0 < validation_fraction < 1:
         raise ValueError("validation_fraction must be between 0 and 1")
     labels = np.asarray(labels)
@@ -38,7 +39,10 @@ def split_indices(labels, validation_fraction, seed):
 
 
 def nested_indices(labels, train_indices, ratio, seed):
-    """Select a deterministic per-class prefix, nested across ratios."""
+    """클래스별 고정 순열의 앞부분(prefix)을 ratio 만큼 고른다.
+
+    같은 seed 라면 작은 비율의 집합이 항상 큰 비율의 집합에 포함된다.
+    """
     if not 0 < ratio <= 1:
         raise ValueError("ratio must be in (0, 1]")
     labels = np.asarray(labels)
@@ -52,7 +56,7 @@ def nested_indices(labels, train_indices, ratio, seed):
 
 
 class ImageSubset(Dataset):
-    """Apply a model-specific transform to fixed source image indices."""
+    """원본 데이터셋의 고정 인덱스에 모델별 전처리를 적용하는 Dataset."""
 
     def __init__(self, dataset, indices, transform):
         self.dataset, self.indices, self.transform = dataset, list(indices), transform
@@ -66,7 +70,7 @@ class ImageSubset(Dataset):
 
 
 def load_cifar(data_dir, download):
-    """Load official CIFAR-10 train and independent test datasets."""
+    """공식 CIFAR-10 training / test 데이터셋을 불러온다."""
     return (
         CIFAR10(data_dir, train=True, download=download),
         CIFAR10(data_dir, train=False, download=download),

@@ -1,0 +1,3 @@
+model,seed,ratio,smoke,train_samples,validation_samples,test_samples,split_id,trainable_parameters,epochs,feature_extraction_seconds,train_feature_seconds,linear_training_seconds,finetuning_seconds,training_seconds,total_compute_seconds,cache_hit,accuracy,macro_f1
+resnet18_frozen,42,0.1,True,10,20,20,3f6c047ccf4dddd6525574f9da911a0bebd38d6732bb3db75bdcc5a8ac4fd96c,5130,1,2.232693500000096,1.5888201000000208,0.021097399999916888,0.0,0.021097399999916888,2.2537909000000127,False,0.2,0.08067226890756303
+resnet18_finetune,42,0.1,True,10,20,20,3f6c047ccf4dddd6525574f9da911a0bebd38d6732bb3db75bdcc5a8ac4fd96c,8398858,1,0.0,0.0,0.0,0.5438721999998961,0.5438721999998961,0.5438721999998961,False,0.05,0.015384615384615385

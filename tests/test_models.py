@@ -1,3 +1,5 @@
+"""ResNet18 동결·부분 fine-tuning 설정과 BatchNorm 통계 보존."""
+
 import torch
 from src.models import build_resnet, training_mode
 

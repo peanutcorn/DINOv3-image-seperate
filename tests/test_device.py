@@ -1,3 +1,5 @@
+"""실행 장치 선택 메뉴와 GPU 미지원 시 동작."""
+
 import pytest
 import torch
 from src.utils import resolve_device, select_device

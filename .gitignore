@@ -1,9 +1,17 @@
+# 가상환경 · 도구 캐시
 .venv/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
+.env
+
+# 다시 받을 수 있는 원본 데이터 · 사전학습 가중치 · 특징 캐시
 data/
 cache/
-results/
-*.pt
 *.pth
-.env
+*.tmp
+
+# 실험 결과(results/)는 커밋한다.
+# 단, smoke 실행의 체크포인트는 파이프라인 검증용이라 제외한다.
+# 본 실험 체크포인트는 파일당 약 45MB로 GitHub 제한(100MB) 이하라 LFS 없이 올라간다.
+results/*_smoke/**/best_model.pt

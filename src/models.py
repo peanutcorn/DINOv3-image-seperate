@@ -1,30 +1,38 @@
-"""Pretrained ResNet18 backbone and configurable transfer learning."""
+"""사전학습 백본 생성: ResNet18 (Frozen / 부분 Fine-tuning) 과 DINOv3."""
 
 from torch import nn
 from torchvision.models import ResNet18_Weights, resnet18
 
+from src.dataset import NUM_CLASSES
+
+RESNET_FEATURE_SIZE = 512
+RESNET_LAYERS = {"conv1", "bn1", "layer1", "layer2", "layer3", "layer4", "fc"}
+
 
 def build_resnet(frozen=True, layers=("layer4", "fc"), pretrained=True):
-    """Return ResNet18, its official transform and feature size (512)."""
+    """ResNet18, 공식 전처리, 특징 차원(512)을 반환한다.
+
+    - frozen=True : fc 를 Identity 로 바꿔 512차원 특징 추출기로 사용
+    - frozen=False: fc 를 10-클래스 Linear 로 바꾸고 layers 에 적힌 계층만 학습
+    """
     weights = ResNet18_Weights.IMAGENET1K_V1
     model = resnet18(weights=weights if pretrained else None)
     model.requires_grad_(False)
     if frozen:
         model.fc = nn.Identity()
     else:
-        valid = {"conv1", "bn1", "layer1", "layer2", "layer3", "layer4", "fc"}
-        if not set(layers) <= valid or "fc" not in layers:
+        if not set(layers) <= RESNET_LAYERS or "fc" not in layers:
             raise ValueError(
                 "finetune_layers must include fc and valid ResNet layer names"
             )
-        model.fc = nn.Linear(512, 10)
+        model.fc = nn.Linear(RESNET_FEATURE_SIZE, NUM_CLASSES)
         for name in layers:
             getattr(model, name).requires_grad_(True)
-    return model, weights.transforms(), 512
+    return model, weights.transforms(), RESNET_FEATURE_SIZE
 
 
 def training_mode(model):
-    """Enable training but keep frozen BatchNorm buffers unchanged."""
+    """train 모드로 전환하되, 동결된 BatchNorm 은 eval 로 두어 running 통계를 보존한다."""
     model.train()
     for module in model.modules():
         if isinstance(module, nn.modules.batchnorm._BatchNorm):
@@ -33,12 +41,12 @@ def training_mode(model):
 
 
 def trainable_parameters(model):
-    """Count parameters optimized during training."""
+    """학습되는(requires_grad=True) 파라미터 수."""
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 
 class DINOFeatures(nn.Module):
-    """Expose the official DINOv3 pooled CLS feature as a tensor."""
+    """DINOv3 의 pooled CLS 특징(pooler_output)만 텐서로 반환하는 래퍼."""
 
     def __init__(self, backbone):
         super().__init__()
@@ -49,7 +57,7 @@ class DINOFeatures(nn.Module):
 
 
 class DINOTransform:
-    """Apply the checkpoint's official processor to a PIL image."""
+    """체크포인트의 공식 이미지 processor 를 PIL 이미지 하나에 적용한다."""
 
     def __init__(self, processor):
         self.processor = processor
@@ -58,11 +66,12 @@ class DINOTransform:
         return self.processor(images=image, return_tensors="pt")["pixel_values"][0]
 
     def __repr__(self):
+        # 캐시 키와 결과 기록에 전처리 설정 전체가 남도록 JSON 문자열을 사용
         return self.processor.to_json_string()
 
 
 def build_dino(model_id, revision="main"):
-    """Load authorized Hugging Face DINOv3 weights and checkpoint preprocessing."""
+    """Hugging Face 에서 DINOv3 가중치와 공식 전처리를 불러온다 (접근 승인 필요)."""
     import transformers
     from packaging.version import Version
 

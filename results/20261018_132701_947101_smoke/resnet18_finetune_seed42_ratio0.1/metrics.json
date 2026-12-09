@@ -1,0 +1,21 @@
+{
+  "model": "resnet18_finetune",
+  "seed": 42,
+  "ratio": 0.1,
+  "smoke": true,
+  "train_samples": 10,
+  "validation_samples": 20,
+  "test_samples": 20,
+  "split_id": "3f6c047ccf4dddd6525574f9da911a0bebd38d6732bb3db75bdcc5a8ac4fd96c",
+  "trainable_parameters": 8398858,
+  "epochs": 1,
+  "feature_extraction_seconds": 0.0,
+  "train_feature_seconds": 0.0,
+  "linear_training_seconds": 0.0,
+  "finetuning_seconds": 0.13495190000003277,
+  "training_seconds": 0.13495190000003277,
+  "total_compute_seconds": 0.13495190000003277,
+  "cache_hit": false,
+  "accuracy": 0.05,
+  "macro_f1": 0.015384615384615385
+}

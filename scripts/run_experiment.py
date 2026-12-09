@@ -1,6 +1,12 @@
-"""Run reproducible CIFAR-10 transfer-learning experiments."""
+"""Run reproducible CIFAR-10 transfer-learning experiments.
 
-# ruff: noqa: E402 -- configure CUDA determinism and project imports before torch.
+CIFAR-10 소량 라벨 환경에서 세 가지 전이학습 방식을 비교한다.
+  - resnet18_frozen   : ResNet18 동결 특징 + Linear head
+  - dinov3_frozen     : DINOv3-S 동결 CLS 특징 + Linear head
+  - resnet18_finetune : ResNet18 일부 계층 fine-tuning
+"""
+
+# ruff: noqa: E402 -- torch import 전에 CUDA 결정성·캐시 경로 환경 변수를 먼저 설정한다.
 import os
 
 os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -14,59 +20,76 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("TORCH_HOME", str(ROOT / "cache" / "torch"))
-# Keep the normal login/token location; redirect only downloaded model files.
+# HF 로그인 토큰 위치(HF_HOME)는 건드리지 않고, 모델 파일 다운로드 위치만 바꾼다.
 os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "cache" / "huggingface" / "hub"))
+
 import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Subset
-from src.dataset import ImageSubset, load_cifar, split_indices, nested_indices
-from src.models import build_resnet, build_dino, trainable_parameters
-from src.features import extract_features
-from src.train import fit
+
+from scripts.compare_results import compare
+from src.dataset import (
+    NUM_CLASSES,
+    ImageSubset,
+    load_cifar,
+    nested_indices,
+    split_indices,
+)
 from src.evaluate import evaluate
+from src.features import extract_features
+from src.models import build_dino, build_resnet, trainable_parameters
+from src.train import fit
 from src.utils import (
+    fingerprint,
+    hardware_name,
     read_config,
+    resolve_device,
     save_json,
     seed_everything,
-    fingerprint,
-    resolve_device,
     select_device,
 )
 
+MODELS = {"resnet18_frozen", "dinov3_frozen", "resnet18_finetune"}
+DINO = "dinov3_frozen"
+SPLITS = ("train", "validation", "test")
+LOGGED_PACKAGES = [
+    "torch",
+    "torchvision",
+    "transformers",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+]
 
-def run(config, smoke=False):
-    """Execute selected models/seeds/ratios; write an isolated result directory."""
+# Smoke test: 실제 데이터·가중치로 파이프라인만 빠르게 확인하는 설정
+SMOKE_OVERRIDES = dict(epochs=1, batch_size=10, num_workers=0, ratios=[0.1], seeds=[42])
+SMOKE_SAMPLES = dict(train_pool=100, validation=20, test=20)
+
+
+# ---------------------------------------------------------------------------
+# 설정 · 출력 폴더 준비
+# ---------------------------------------------------------------------------
+
+
+def prepare_config(config, smoke):
+    """smoke 설정을 덮어쓰고 값의 유효성을 검사한 새 설정 dict 를 반환한다."""
     config = dict(config)
     if smoke:
-        config.update(
-            epochs=1,
-            batch_size=10,
-            num_workers=0,
-            ratios=[0.1],
-            seeds=[42],
-        )
+        config.update(SMOKE_OVERRIDES)
     if config["epochs"] < 1 or len(set(config["seeds"])) != len(config["seeds"]):
         raise ValueError("epochs must be positive and seeds must be distinct")
-    allowed = {"resnet18_frozen", "dinov3_frozen", "resnet18_finetune"}
-    if not set(config["models"]) <= allowed or not config["models"]:
-        raise ValueError(f"models must be selected from {allowed}")
-    for ratio in config["ratios"]:
-        if not 0 < ratio <= 1:
-            raise ValueError("ratios must be in (0, 1]")
-    torch.set_num_threads(config["cpu_threads"])
-    device = resolve_device(config["device"])
-    config["device"] = str(device)
-    print(
-        f"Execution device: {device}"
-        + (f" ({torch.cuda.get_device_name(device)})" if device.type == "cuda" else ""),
-        flush=True,
-    )
-    output = (
-        ROOT
-        / config["output_dir"]
-        / (datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ("_smoke" if smoke else ""))
-    )
+    if not config["models"] or not set(config["models"]) <= MODELS:
+        raise ValueError(f"models must be selected from {MODELS}")
+    if not all(0 < ratio <= 1 for ratio in config["ratios"]):
+        raise ValueError("ratios must be in (0, 1]")
+    return config
+
+
+def create_output_dir(config, device, smoke):
+    """results/<실행시각>[_smoke]/ 를 만들고 설정·환경 정보를 기록한다."""
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ("_smoke" if smoke else "")
+    output = ROOT / config["output_dir"] / stamp
     output.mkdir(parents=True)
     save_json(output / "config.json", dict(config, smoke=smoke))
     save_json(
@@ -74,184 +97,252 @@ def run(config, smoke=False):
         dict(
             python=platform.python_version(),
             device=str(device),
-            hardware=(
-                torch.cuda.get_device_name(device)
-                if device.type == "cuda"
-                else platform.processor()
-            ),
+            hardware=hardware_name(device),
             cpu_threads=config["cpu_threads"],
             versions={
-                name: importlib.metadata.version(name)
-                for name in [
-                    "torch",
-                    "torchvision",
-                    "transformers",
-                    "numpy",
-                    "pandas",
-                    "scikit-learn",
-                ]
+                name: importlib.metadata.version(name) for name in LOGGED_PACKAGES
             },
         ),
     )
-    print(f"Results: {output}", flush=True)
-    train_data, test_data = load_cifar(ROOT / config["data_dir"], config["download"])
-    train_indices, val_indices = split_indices(
-        train_data.targets, config["validation_fraction"], config["split_seed"]
+    return output
+
+
+def make_splits(train_data, test_data, config, smoke):
+    """고정된 train / validation / test 인덱스를 만든다 (smoke 는 아주 작은 부분집합)."""
+    seed = config["split_seed"]
+    train, validation = split_indices(
+        train_data.targets, config["validation_fraction"], seed
     )
-    test_indices = list(range(len(test_data)))
+    test = list(range(len(test_data)))
     if smoke:
-        train_indices = nested_indices(
+        train = nested_indices(
+            train_data.targets, train, SMOKE_SAMPLES["train_pool"] / len(train), seed
+        )
+        validation = nested_indices(
             train_data.targets,
-            train_indices,
-            100 / len(train_indices),
-            config["split_seed"],
+            validation,
+            SMOKE_SAMPLES["validation"] / len(validation),
+            seed,
         )
-        val_indices = nested_indices(
-            train_data.targets, val_indices, 20 / len(val_indices), config["split_seed"]
+        test = nested_indices(
+            test_data.targets, test, SMOKE_SAMPLES["test"] / len(test), seed
         )
-        test_indices = nested_indices(
-            test_data.targets,
-            test_indices,
-            20 / len(test_indices),
-            config["split_seed"],
+    return train, validation, test
+
+
+def make_loader(dataset, config, shuffle=False, seed=42):
+    """seed 가 고정된 DataLoader (Windows·CPU 에서도 안전하도록 num_workers 는 설정값 사용)."""
+    return DataLoader(
+        dataset,
+        batch_size=config["batch_size"],
+        shuffle=shuffle,
+        num_workers=config["num_workers"],
+        generator=torch.Generator().manual_seed(seed),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 백본 · 특징 추출
+# ---------------------------------------------------------------------------
+
+
+def weights_name(name, config):
+    """결과·캐시에 기록할 사전학습 가중치 이름."""
+    return config["dinov3_id"] if name == DINO else "IMAGENET1K_V1"
+
+
+def load_backbone(name, config):
+    """(모델, 전처리, 특징 차원)을 반환한다."""
+    if name == DINO:
+        return build_dino(config["dinov3_id"], config["dinov3_revision"])
+    return build_resnet(
+        frozen=name.endswith("_frozen"), layers=config["finetune_layers"]
+    )
+
+
+def resolved_revision_of(model):
+    """DINOv3 처럼 HF 모델이면 실제로 받은 커밋 해시, 아니면 None."""
+    config = getattr(getattr(model, "backbone", None), "config", None)
+    return getattr(config, "_commit_hash", None)
+
+
+def feature_cache_metadata(name, split, dataset, transform, revision, config, device):
+    """특징 캐시 키. 이 값 중 하나라도 바뀌면 캐시를 다시 만든다.
+
+    주의: 값을 바꾸면 기존 cache/ 의 특징 파일을 재사용하지 못한다.
+    """
+    is_dino = name == DINO
+    return dict(
+        schema=1,
+        model=name,
+        weights=weights_name(name, config),
+        revision=(revision or config["dinov3_revision"]) if is_dino else None,
+        transformers=importlib.metadata.version("transformers") if is_dino else None,
+        transform=str(transform),
+        split=split,
+        indices=dataset.indices,
+        labels=[dataset.dataset.targets[i] for i in dataset.indices],
+        dataset="CIFAR10",
+        device=str(device),
+        hardware=hardware_name(device),
+        cpu_threads=config["cpu_threads"],
+        torch=str(torch.__version__),
+        torchvision=importlib.metadata.version("torchvision"),
+    )
+
+
+def extract_all_features(name, model, datasets, transform, revision, config, device):
+    """train/validation/test 이미지를 동결 특징으로 바꾼다.
+
+    반환값: (특징 데이터셋 3개, 전체 추출 시간, train 추출 시간, 모두 캐시 사용 여부)
+    """
+    feature_sets, total_seconds, train_seconds, hits = [], 0.0, 0.0, []
+    for split, dataset in zip(SPLITS, datasets):
+        metadata = feature_cache_metadata(
+            name, split, dataset, transform, revision, config, device
         )
+        features, seconds, hit = extract_features(
+            model,
+            make_loader(dataset, config),
+            device,
+            ROOT / config["cache_dir"],
+            metadata,
+        )
+        feature_sets.append(features)
+        total_seconds += seconds
+        if split == "train":
+            train_seconds = seconds
+        hits.append(hit)
+    return feature_sets, total_seconds, train_seconds, all(hits)
+
+
+# ---------------------------------------------------------------------------
+# 학습 · 평가 (모델 × seed × 비율 한 조건)
+# ---------------------------------------------------------------------------
+
+
+def build_classifier(name, feature_size, config, device):
+    """학습할 모델과 학습률. Frozen 은 Linear head, fine-tuning 은 ResNet18 전체."""
+    if name.endswith("_frozen"):
+        return nn.Linear(feature_size, NUM_CLASSES).to(device), config["linear_lr"]
+    model, _, _ = build_resnet(frozen=False, layers=config["finetune_layers"])
+    return model.to(device), config["finetune_lr"]
+
+
+def save_checkpoint(path, classifier, name, feature_size, config, revision):
+    """validation 기준 최적 가중치를 CPU 텐서로 저장한다 (weights_only 로 다시 읽기 가능)."""
+    torch.save(
+        dict(
+            state_dict={k: v.cpu() for k, v in classifier.state_dict().items()},
+            model=name,
+            feature_size=feature_size,
+            config=config,
+            revision=revision,
+        ),
+        path,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 전체 실험
+# ---------------------------------------------------------------------------
+
+
+def run(config, smoke=False):
+    """선택한 모델 × seed × 비율 실험을 실행하고 새 결과 폴더 경로를 반환한다."""
+    config = prepare_config(config, smoke)
+    torch.set_num_threads(config["cpu_threads"])
+    device = resolve_device(config["device"])
+    config["device"] = str(device)
+    suffix = f" ({hardware_name(device)})" if device.type == "cuda" else ""
+    print(f"Execution device: {device}{suffix}", flush=True)
+
+    output = create_output_dir(config, device, smoke)
+    print(f"Results: {output}", flush=True)
+
+    train_data, test_data = load_cifar(ROOT / config["data_dir"], config["download"])
+    train_indices, val_indices, test_indices = make_splits(
+        train_data, test_data, config, smoke
+    )
     save_json(
         output / "splits.json",
         dict(train=train_indices, validation=val_indices, test=test_indices),
     )
+    split_id = fingerprint(
+        dict(train=train_indices, val=val_indices, test=test_indices)
+    )
+    # 원본 이미지 인덱스 -> train pool 내 위치 (특징 데이터셋에서 부분집합을 고를 때 사용)
+    positions = {index: position for position, index in enumerate(train_indices)}
+
     rows, failures = [], []
-
-    def loader(dataset, shuffle=False, seed=42):
-        """Construct a seeded loader, safe with Windows and CPU execution."""
-        return DataLoader(
-            dataset,
-            batch_size=config["batch_size"],
-            shuffle=shuffle,
-            num_workers=config["num_workers"],
-            generator=torch.Generator().manual_seed(seed),
-        )
-
     for name in config["models"]:
         frozen = name.endswith("_frozen")
         seed_everything(config["seeds"][0])
+
+        # 1) 백본 로딩: DINOv3 만 인증 실패 등을 기록하고 건너뛴다.
         try:
-            if name == "dinov3_frozen":
-                model, transform, size = build_dino(
-                    config["dinov3_id"], config["dinov3_revision"]
-                )
-            else:
-                model, transform, size = build_resnet(
-                    frozen=frozen, layers=config["finetune_layers"]
-                )
+            model, transform, size = load_backbone(name, config)
         except (OSError, RuntimeError, ImportError, ValueError) as error:
-            if name != "dinov3_frozen":
+            if name != DINO:
                 raise
-            reason = str(error)
-            failures.append(dict(model=name, stage="load", reason=reason))
+            failures.append(dict(model=name, stage="load", reason=str(error)))
             save_json(output / "failures.json", failures)
             print(
-                f'DINOv3 skipped: {reason}\nVisit https://huggingface.co/{config["dinov3_id"]}, accept access/license terms,\nthen set HF_TOKEN or run hf auth login. Install requirements.txt if the API is unavailable.',
+                f"DINOv3 skipped: {error}\n"
+                f"Visit https://huggingface.co/{config['dinov3_id']}, "
+                "accept access/license terms,\n"
+                "then set HF_TOKEN or run hf auth login. "
+                "Install requirements.txt if the API is unavailable.",
                 flush=True,
             )
             continue
         model = model.to(device)
-        resolved_revision = getattr(
-            getattr(getattr(model, "backbone", None), "config", None),
-            "_commit_hash",
-            None,
-        )
+        revision = resolved_revision_of(model)
         save_json(
             output / f"{name}_backbone.json",
             dict(
                 transform=str(transform),
-                weights=(
-                    config["dinov3_id"] if name == "dinov3_frozen" else "IMAGENET1K_V1"
-                ),
-                revision=resolved_revision,
+                weights=weights_name(name, config),
+                revision=revision,
                 feature_size=size,
             ),
         )
+
+        # 2) 데이터 준비: Frozen 모델은 특징을 한 번만 추출해 모든 seed·비율에서 재사용
         datasets = [
             ImageSubset(train_data, train_indices, transform),
             ImageSubset(train_data, val_indices, transform),
             ImageSubset(test_data, test_indices, transform),
         ]
-        feature_seconds, train_feature_seconds, hits = 0.0, 0.0, []
+        feature_seconds, train_feature_seconds, cache_hit = 0.0, 0.0, False
         if frozen:
-            cached = []
-            for split, dataset in zip(["train", "validation", "test"], datasets):
-                metadata = dict(
-                    schema=1,
-                    model=name,
-                    weights=(
-                        config["dinov3_id"]
-                        if name == "dinov3_frozen"
-                        else "IMAGENET1K_V1"
-                    ),
-                    revision=(
-                        resolved_revision or config["dinov3_revision"]
-                        if name == "dinov3_frozen"
-                        else None
-                    ),
-                    transformers=(
-                        importlib.metadata.version("transformers")
-                        if name == "dinov3_frozen"
-                        else None
-                    ),
-                    transform=str(transform),
-                    split=split,
-                    indices=dataset.indices,
-                    labels=[dataset.dataset.targets[i] for i in dataset.indices],
-                    dataset="CIFAR10",
-                    device=str(device),
-                    hardware=(
-                        torch.cuda.get_device_name(device)
-                        if device.type == "cuda"
-                        else platform.processor()
-                    ),
-                    cpu_threads=config["cpu_threads"],
-                    torch=str(torch.__version__),
-                    torchvision=importlib.metadata.version("torchvision"),
+            datasets, feature_seconds, train_feature_seconds, cache_hit = (
+                extract_all_features(
+                    name, model, datasets, transform, revision, config, device
                 )
-                feature_data, seconds, hit = extract_features(
-                    model, loader(dataset), device, ROOT / config["cache_dir"], metadata
-                )
-                cached.append(feature_data)
-                feature_seconds += seconds
-                if split == "train":
-                    train_feature_seconds = seconds
-                hits.append(hit)
-            datasets = cached
+            )
+
+        # 3) seed × 비율 별 학습 및 test 평가
         for seed in config["seeds"]:
             for ratio in config["ratios"]:
                 seed_everything(seed)
                 selected = nested_indices(
                     train_data.targets, train_indices, ratio, seed
                 )
-                positions = {
-                    index: position for position, index in enumerate(train_indices)
-                }
                 training_data = Subset(datasets[0], [positions[i] for i in selected])
                 run_dir = output / f"{name}_seed{seed}_ratio{ratio:g}"
                 run_dir.mkdir()
                 save_json(run_dir / "train_indices.json", selected)
-                if frozen:
-                    classifier = nn.Linear(size, 10).to(device)
-                    lr = config["linear_lr"]
-                else:
-                    classifier, _, _ = build_resnet(
-                        frozen=False, layers=config["finetune_layers"]
-                    )
-                    classifier = classifier.to(device)
-                    lr = config["finetune_lr"]
+
+                classifier, lr = build_classifier(name, size, config, device)
                 print(
                     f"{name}, seed={seed}, ratio={ratio}, train={len(selected)}",
                     flush=True,
                 )
                 seconds, history = fit(
                     classifier,
-                    loader(training_data, True, seed),
-                    loader(datasets[1]),
+                    make_loader(training_data, config, shuffle=True, seed=seed),
+                    make_loader(datasets[1], config),
                     device,
                     config["epochs"],
                     lr,
@@ -259,19 +350,13 @@ def run(config, smoke=False):
                     config["patience"],
                 )
                 save_json(run_dir / "history.json", history)
-                torch.save(
-                    dict(
-                        state_dict={
-                            k: v.cpu() for k, v in classifier.state_dict().items()
-                        },
-                        model=name,
-                        feature_size=size,
-                        config=config,
-                        revision=resolved_revision,
-                    ),
-                    run_dir / "best_model.pt",
+                save_checkpoint(
+                    run_dir / "best_model.pt", classifier, name, size, config, revision
                 )
-                metrics = evaluate(classifier, loader(datasets[2]), device, run_dir)
+                metrics = evaluate(
+                    classifier, make_loader(datasets[2], config), device, run_dir
+                )
+
                 row = dict(
                     model=name,
                     seed=seed,
@@ -280,9 +365,7 @@ def run(config, smoke=False):
                     train_samples=len(selected),
                     validation_samples=len(val_indices),
                     test_samples=len(test_indices),
-                    split_id=fingerprint(
-                        dict(train=train_indices, val=val_indices, test=test_indices)
-                    ),
+                    split_id=split_id,
                     trainable_parameters=trainable_parameters(classifier),
                     epochs=len(history),
                     feature_extraction_seconds=feature_seconds,
@@ -291,25 +374,24 @@ def run(config, smoke=False):
                     finetuning_seconds=0.0 if frozen else seconds,
                     training_seconds=seconds,
                     total_compute_seconds=seconds + feature_seconds,
-                    cache_hit=all(hits) if frozen else False,
+                    cache_hit=cache_hit,
                     **metrics,
                 )
                 rows.append(row)
+                # 중간에 중단되어도 완료된 조건까지는 남도록 매번 CSV 를 갱신
                 pd.DataFrame(rows).to_csv(output / "results.csv", index=False)
                 save_json(run_dir / "metrics.json", row)
-        del model, datasets
-    save_json(output / "failures.json", failures)
-    if rows:
-        from scripts.compare_results import compare
+        del model, datasets  # 다음 모델 전에 GPU/CPU 메모리 해제
 
-        compare(output / "results.csv")
-    else:
-        raise RuntimeError(f'No experiments completed. See {output / "failures.json"}')
+    save_json(output / "failures.json", failures)
+    if not rows:
+        raise RuntimeError(f"No experiments completed. See {output / 'failures.json'}")
+    compare(output / "results.csv")
     return output
 
 
 def main():
-    """Parse CLI overrides without editing the configuration file."""
+    """명령행 옵션으로 YAML 설정 일부를 덮어써 실험을 실행한다."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=str(ROOT / "configs/default.yaml"))
     parser.add_argument(
@@ -326,6 +408,7 @@ def main():
         help="Skip the input menu and use the specified device",
     )
     args = parser.parse_args()
+
     config = read_config(args.config)
     for key in ["models", "seeds", "ratios"]:
         if getattr(args, key) is not None:

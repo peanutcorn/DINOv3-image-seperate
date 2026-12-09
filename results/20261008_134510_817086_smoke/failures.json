@@ -1,0 +1,7 @@
+[
+  {
+    "model": "dinov3_frozen",
+    "stage": "load",
+    "reason": "You are trying to access a gated repo.\nMake sure to have access to it at https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m.\n401 Client Error. (Request ID: Root=1-6ac71fda-3e178e4002e1b38f5eec2a3b;a496b1a7-dc5e-430d-a9c0-f44802be745c)\n\nCannot access gated repo for url https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m/resolve/main/preprocessor_config.json.\nAccess to model facebook/dinov3-vits16-pretrain-lvd1689m is restricted. You must have access to it and be authenticated to access it. Please log in."
+  }
+]

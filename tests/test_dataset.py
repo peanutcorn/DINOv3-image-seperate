@@ -1,3 +1,5 @@
+"""데이터 분할: 클래스 균형, train/validation 분리, 재현성, nested 포함 관계."""
+
 import numpy as np
 from src.dataset import split_indices, nested_indices
 

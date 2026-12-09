@@ -107,6 +107,27 @@ Smoke test도 **실제 CIFAR-10과 ImageNet 사전학습 ResNet18**을 사용합
 .\.venv\Scripts\python.exe scripts/run_experiment.py --models resnet18_finetune --ratios 0.1 0.2 --seeds 42
 ```
 
+### 본 실험 결과 (Seed 42, RTX 4080 SUPER)
+
+결과 폴더: [`results/20261018_132848_403400/`](results/20261018_132848_403400/).
+train 비율별 test Accuracy입니다 (단일 Seed라 표준편차 없음).
+
+| 모델 | 100% | 50% | 20% | 10% |
+| --- | ---: | ---: | ---: | ---: |
+| DINOv3-S Frozen + Linear | **0.9608** | **0.9570** | **0.9549** | **0.9482** |
+| ResNet18 Fine-tuning (layer4 + fc) | 0.9233 | 0.9125 | 0.8973 | 0.8783 |
+| ResNet18 Frozen + Linear | 0.8628 | 0.8529 | 0.8463 | 0.8308 |
+
+| 모델 | 특징 추출(초, 1회) | 학습 시간(초) 100% → 10% |
+| --- | ---: | --- |
+| DINOv3-S Frozen + Linear | 66.6 | 13.8 → 2.8 |
+| ResNet18 Fine-tuning | – | 550.0 → 148.4 |
+| ResNet18 Frozen + Linear | 86.9 | 14.8 → 2.5 |
+
+Macro F1, 클래스별 지표, confusion matrix, 그래프는 결과 폴더에 있습니다.
+Seed 1개 결과이므로 `--seeds 42 43 44` 반복 실험 전에는 차이의 통계적
+유의성을 판단할 수 없습니다.
+
 설정은 `configs/default.yaml`에서 관리합니다. `--config`로 다른 YAML을 사용할
 수 있습니다. 모든 상대 데이터/캐시/출력 경로는 프로젝트 루트 기준입니다.
 기본 20 epoch, validation loss로 최적 모델 복원, patience 5 early stopping,
@@ -186,3 +207,13 @@ train/validation/test에서 한 번 추출한 뒤 각 비율·Seed에서 재사�
 ```
 
 비교기는 서로 다른 분할/smoke/test 조건 및 중복 Seed 행을 거부합니다.
+
+## Git에 포함되는 파일
+
+- `results/`는 커밋합니다. 단, smoke 실행의 `best_model.pt`는 `.gitignore`로 제외합니다.
+- 체크포인트 크기: ResNet18 Fine-tuning 약 45MB, Frozen Linear head 약 20KB.
+  모두 GitHub 파일 제한(100MB)보다 작아 Git LFS 없이 올릴 수 있습니다.
+- `data/`(CIFAR-10), `cache/`(사전학습 가중치·특징 캐시)는 실행 시 다시 받거나
+  생성하므로 제외합니다. DINOv3 가중치는 라이선스상 재배포하지 않습니다.
+- 3 Seed 본 실험은 Fine-tuning 체크포인트만 12개(약 540MB)라 저장소가 커집니다.
+  필요한 결과 폴더만 골라 커밋하세요.

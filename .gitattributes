@@ -1,0 +1,4 @@
+# 텍스트는 저장소에 LF로 저장, 바이너리는 줄바꿈 변환 금지
+* text=auto
+*.pt binary
+*.png binary
